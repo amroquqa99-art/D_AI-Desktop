@@ -273,8 +273,6 @@ test("retained idle teammates survive reopening the picker and can be removed", 
     const inactive = next.app.captureCharFrame()
     expect(inactive).toContain("Nested")
     expect(inactive.match(/Team ·/g)).toHaveLength(1)
-    next.app.mockInput.pressKey("a", { ctrl: true })
-    await next.app.renderOnce()
 
     next.app.mockInput.pressKey("r", { ctrl: true })
     await next.app.waitFor(() => !next.app.captureCharFrame().includes("Team ·"))
