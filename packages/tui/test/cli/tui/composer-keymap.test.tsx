@@ -27,7 +27,7 @@ function createSessions(): Record<string, TestSession> {
     parent: session("parent", "Parent"),
     "child-a": session("child-a", "First", "parent"),
     "child-b": session("child-b", "Second", "parent"),
-    "child-c": session("child-c", "Third", "parent"),
+    "child-c": { ...session("child-c", "Third", "parent"), metadata: { custom: "preserve" } },
   }
 }
 
@@ -245,9 +245,12 @@ test("retained idle teammates survive reopening the picker and can be removed", 
     first.app.mockInput.pressKey("a", { ctrl: true })
     first.app.mockInput.pressKey("r", { ctrl: true })
     await first.app.waitFor(() => first.app.captureCharFrame().includes("Team ·"))
-    expect(fixture["child-c"].metadata?.["$dai.retained_subagent"]).toEqual({
-      sessionID: "child-c",
-      rootSessionID: "parent",
+    expect(fixture["child-c"].metadata).toEqual({
+      custom: "preserve",
+      "$dai.retained_subagent": {
+        sessionID: "child-c",
+        rootSessionID: "parent",
+      },
     })
   } finally {
     first.app.renderer.destroy()
@@ -274,7 +277,7 @@ test("retained idle teammates survive reopening the picker and can be removed", 
     await next.app.renderOnce()
     expect(next.app.captureCharFrame()).not.toContain("Third")
     expect(next.messages).toEqual([])
-    expect(fixture["child-c"].metadata?.["$dai.retained_subagent"]).toBeUndefined()
+    expect(fixture["child-c"].metadata).toEqual({ custom: "preserve" })
   } finally {
     next.app.renderer.destroy()
   }
