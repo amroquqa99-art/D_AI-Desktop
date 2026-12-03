@@ -258,11 +258,24 @@ test("retained idle teammates survive reopening the picker and can be removed", 
   } finally {
     first.app.renderer.destroy()
   }
+  fixture["child-c-nested"] = {
+    ...session("child-c-nested", "Nested", "child-c"),
+    metadata: fixture["child-c"].metadata,
+  }
   const next = await renderComposer("subagents", {}, false, () => true, fixture)
   try {
     expect(next.app.captureCharFrame()).toContain("Third")
     expect(next.app.captureCharFrame()).toContain("Idle")
+    expect(next.app.captureCharFrame()).not.toContain("Nested")
+
     next.app.mockInput.pressKey("a", { ctrl: true })
+    await next.app.renderOnce()
+    const inactive = next.app.captureCharFrame()
+    expect(inactive).toContain("Nested")
+    expect(inactive.match(/Team ·/g)).toHaveLength(1)
+    next.app.mockInput.pressKey("a", { ctrl: true })
+    await next.app.renderOnce()
+
     next.app.mockInput.pressKey("r", { ctrl: true })
     await next.app.waitFor(() => !next.app.captureCharFrame().includes("Team ·"))
     next.app.mockInput.pressKey("a", { ctrl: true })
