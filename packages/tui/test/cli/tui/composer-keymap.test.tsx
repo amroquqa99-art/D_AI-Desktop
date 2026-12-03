@@ -20,11 +20,15 @@ import { createApi, createEventStream, createFetch, directory, json } from "../.
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
-const sessions = {
-  parent: session("parent", "Parent"),
-  "child-a": session("child-a", "First", "parent"),
-  "child-b": session("child-b", "Second", "parent"),
-  "child-c": session("child-c", "Third", "parent"),
+type TestSession = ReturnType<typeof session> & { metadata?: Record<string, unknown> }
+
+function createSessions(): Record<string, TestSession> {
+  return {
+    parent: session("parent", "Parent"),
+    "child-a": session("child-a", "First", "parent"),
+    "child-b": session("child-b", "Second", "parent"),
+    "child-c": session("child-c", "Third", "parent"),
+  }
 }
 
 const state = await tmpdir()
@@ -37,6 +41,7 @@ async function renderComposer(
   keybinds: Partial<TuiKeybind.Keybinds>,
   focusedTextarea = false,
   open = () => true,
+  sessions: Record<string, TestSession> = createSessions(),
 ) {
   const events = createEventStream()
   const messages: { sessionID: string; text: string; delivery: string }[] = []
@@ -67,7 +72,12 @@ async function renderComposer(
     if (url.pathname === "/api/session/active")
       return json({ data: { "child-a": { type: "running" }, "child-b": { type: "running" } } })
     const sessionID = url.pathname.match(/^\/api\/session\/([^/]+)$/)?.[1]
-    if (sessionID && sessionID in sessions) return json({ data: sessions[sessionID as keyof typeof sessions] })
+    if (sessionID && request.method === "PATCH" && sessionID in sessions) {
+      const payload = (await request.json()) as { metadata?: Record<string, unknown> }
+      if (payload.metadata !== undefined) sessions[sessionID].metadata = payload.metadata
+      return new Response(null, { status: 204 })
+    }
+    if (sessionID && sessionID in sessions) return json({ data: sessions[sessionID] })
     const interruptID = url.pathname.match(/^\/api\/session\/([^/]+)\/interrupt$/)?.[1]
     if (interruptID && request.method === "POST") {
       interrupted.push(interruptID)
@@ -235,15 +245,20 @@ test("the inactive subagent filter only changes with its toggle", async () => {
 })
 
 test("retained idle teammates survive reopening the picker and can be removed", async () => {
-  const first = await renderComposer("subagents", {})
+  const fixture = createSessions()
+  const first = await renderComposer("subagents", {}, false, () => true, fixture)
   try {
     first.app.mockInput.pressKey("a", { ctrl: true })
     first.app.mockInput.pressKey("r", { ctrl: true })
     await first.app.waitFor(() => first.app.captureCharFrame().includes("Team ·"))
+    expect(fixture["child-c"].metadata?.["$dai.retained_subagent"]).toEqual({
+      sessionID: "child-c",
+      rootSessionID: "parent",
+    })
   } finally {
     first.app.renderer.destroy()
   }
-  const next = await renderComposer("subagents", {})
+  const next = await renderComposer("subagents", {}, false, () => true, fixture)
   try {
     expect(next.app.captureCharFrame()).toContain("Third")
     expect(next.app.captureCharFrame()).toContain("Idle")
@@ -254,6 +269,7 @@ test("retained idle teammates survive reopening the picker and can be removed", 
     await next.app.renderOnce()
     expect(next.app.captureCharFrame()).not.toContain("Third")
     expect(next.messages).toEqual([])
+    expect(fixture["child-c"].metadata?.["$dai.retained_subagent"]).toBeUndefined()
   } finally {
     next.app.renderer.destroy()
   }
