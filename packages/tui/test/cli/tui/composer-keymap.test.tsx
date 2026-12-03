@@ -114,13 +114,7 @@ async function renderComposer(
     route = useRoute()
     dispatch = Keymap.use().dispatch
     onMount(() => {
-      void Promise.all([
-        data.session.sync("parent"),
-        data.session.sync("child-a"),
-        data.session.sync("child-b"),
-        data.session.sync("child-c"),
-        data.shell.sync(),
-      ])
+      void Promise.all([...Object.keys(sessions).map((sessionID) => data.session.sync(sessionID)), data.shell.sync()])
         .then(() => wait(() => data.session.status("child-a") === "running"))
         .then(() => ready.resolve(), ready.reject)
     })
