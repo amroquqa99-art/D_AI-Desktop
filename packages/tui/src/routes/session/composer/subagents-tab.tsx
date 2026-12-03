@@ -18,6 +18,19 @@ import { useDialog } from "../../../ui/dialog"
 import { DialogPrompt } from "../../../ui/dialog-prompt"
 import { useToast } from "../../../ui/toast"
 
+const RETAINED_SUBAGENT_METADATA_KEY = "$dai.retained_subagent"
+
+function isRetainedSubagent(session: SessionInfo, rootSessionID: string) {
+  const marker = session.metadata?.[RETAINED_SUBAGENT_METADATA_KEY]
+  if (typeof marker !== "object" || marker === null || Array.isArray(marker)) return false
+  return (
+    "sessionID" in marker &&
+    marker.sessionID === session.id &&
+    "rootSessionID" in marker &&
+    marker.rootSessionID === rootSessionID
+  )
+}
+
 interface SubagentEntry {
   sessionID: string
   agent: string
@@ -43,9 +56,9 @@ export function SubagentsTab(props: { sessionID: string }) {
   const dialog = useDialog()
   const toast = useToast()
   const storage = useStorage()
-  const [team, updateTeam] = storage.store("retained-subagents", { initial: { ids: [] as string[] } })
 
   const session = createMemo(() => data.session.get(props.sessionID))
+  const retentionUpdates = new Set<string>()
   const [store, setStore] = createStore({ selected: 0 })
   // The session route remounts on navigation, so the filter lives in TUI memory and only ctrl+a changes it.
   const [filter, updateFilter] = storage.memory("subagents-filter", { initial: { active: true } })
@@ -55,7 +68,8 @@ export function SubagentsTab(props: { sessionID: string }) {
     const current = session()
     if (!current) return []
 
-    const jobs = data.job.list(data.session.root(current.id))
+    const rootSessionID = data.session.root(current.id)
+    const jobs = data.job.list(rootSessionID)
     const result = sessionFamily<SessionInfo>(data.session.list(), current.id).map(
       ({ session, prefix }): SubagentEntry => {
         const title = withTimestampedFallback(session)
@@ -70,7 +84,7 @@ export function SubagentsTab(props: { sessionID: string }) {
           title: agentMatch ? title.replace(agentMatch[0], "").trim() || title : title,
           status: data.session.status(session.id),
           jobs: ownedJobs(jobs, session.id, (id) => data.session.get(id)?.parentID).map((job) => job.id),
-          retained: team.ids.includes(session.id),
+          retained: isRetainedSubagent(session, rootSessionID),
           current: session.id === route.sessionID,
           prefix,
         }
@@ -218,11 +232,30 @@ export function SubagentsTab(props: { sessionID: string }) {
         run() {
           const entry = selectedEntry()
           if (!entry) return
-          const retain = !entry.retained
-          void updateTeam((draft) => {
-            draft.ids = draft.ids.filter((id) => id !== entry.sessionID)
-            if (retain) draft.ids.push(entry.sessionID)
-          }).catch((error) => toast.error(error))
+          if (retentionUpdates.has(entry.sessionID)) return
+          const info = data.session.get(entry.sessionID)
+          const current = session()
+          if (!info || !current) return
+
+          const metadata = { ...(info.metadata ?? {}) }
+          if (entry.retained) {
+            delete metadata[RETAINED_SUBAGENT_METADATA_KEY]
+          } else {
+            metadata[RETAINED_SUBAGENT_METADATA_KEY] = {
+              sessionID: entry.sessionID,
+              rootSessionID: data.session.root(current.id),
+            }
+          }
+
+          retentionUpdates.add(entry.sessionID)
+          void client.api.session
+            .update({ sessionID: entry.sessionID, metadata })
+            .then(() => {
+              data.session.invalidate(entry.sessionID)
+              return data.session.sync(entry.sessionID)
+            })
+            .catch((error) => toast.error(error))
+            .finally(() => retentionUpdates.delete(entry.sessionID))
         },
       },
       {
